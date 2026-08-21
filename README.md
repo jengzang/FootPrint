@@ -10,7 +10,7 @@ This public edition keeps only:
 - `flight`: optional Variflight / Flight Manager CSV tracks, used by "ignore flight tracks" and "replace flight tracks".
 - `preview`: the web map, rankings, filters, heatmap, block view, and export UI.
 
-It intentionally does not depend on `Appletotal.xlsx`, Rond exports, or private township boundary files. Township-level lookup is not included; `town` remains empty.
+It intentionally does not depend on `Appletotal.xlsx`, Rond exports, or private township boundary files. Public statistics and rankings are limited to province/city/county.
 
 ## Requirements
 
@@ -203,13 +203,34 @@ cd preview
 go run .
 ```
 
+Useful server flags:
+
+```bash
+cd preview
+go run . --addr :8080 --db ../MyData.db --no-open
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--addr` | `:8000` | HTTP listen address |
+| `--db` | `../MyData.db` when running inside `preview/` | SQLite database path |
+| `--no-open` | off | Do not open a browser automatically |
+
 For a reusable local binary:
 
 ```bash
 cd preview
 go build -o ../mydata-server .
 cd ..
-./mydata-server
+./mydata-server --addr :8000 --db MyData.db
+```
+
+You can also use the Makefile:
+
+```bash
+make test
+make build
+./mydata-server --no-open
 ```
 
 For public distribution, do not commit one prebuilt binary into the repository. A single binary only works for one OS/CPU combination. Prefer publishing binaries through GitHub Releases, for example:
@@ -219,17 +240,22 @@ For public distribution, do not commit one prebuilt binary into the repository. 
 - `mydata-server-linux-amd64`
 - `mydata-server-windows-amd64.exe`
 
-That gives non-developer users a direct download while keeping the repo source-first.
+This repository includes `.github/workflows/release.yml`. Push a tag such as `v0.1.0` to build native CGO binaries on Linux, macOS, and Windows runners and upload them to the GitHub Release.
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## Notes
 
 - Location data is sensitive. Do not publish your `MyData.db` or raw CSV/XLSX files.
-- This release resolves only province/city/county boundaries. Township-level rankings remain empty unless you add your own township boundary resolver later.
+- This release resolves and displays only province/city/county boundaries. The SQLite schema keeps a `town` column only for compatibility with the original project; release statistics do not compute township rankings.
 - Flight and train filtering only works after importing the corresponding optional data.
+- If the server says `Database not found` or `Database is not initialized`, run `python -m src.db` and import tracks before starting the frontend.
 
 ## Test
 
 ```bash
-python -m unittest discover -s tests -v
-cd preview && go build .
+make test
 ```

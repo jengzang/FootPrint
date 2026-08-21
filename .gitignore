@@ -12,11 +12,12 @@ MyData.db
 *.db-shm
 
 # User data
-data/update/backUpData*.csv
+data/update/*
+!data/update/.gitkeep
 data/raw/train/train.xlsx
-data/raw/flight/Variflight_*.csv
-data/raw/flight/flight_routes.csv
-data/geo/ok_geo.csv
+data/raw/flight/*.csv
+data/geo/*
+!data/geo/.gitkeep
 
 # Build outputs
 mydata-server

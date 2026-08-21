@@ -135,10 +135,6 @@ header a:hover { background: rgba(59,130,246,0.12); }
     <h2>区县级排行 Top 20</h2>
     <div id="rankCounty" class="loading">加载中...</div>
   </div>
-  <div class="panel">
-    <h2>乡镇级排行 Top 20</h2>
-    <div id="rankTown" class="loading">加载中...</div>
-  </div>
 </div>
 
 <div class="panel" style="margin-bottom:20px;">
@@ -256,7 +252,7 @@ function renderMonthlyChart() {
 
 function renderLocations() {
   const locs = statsData.rankings.locations || {};
-  ["province","city","county","town"].forEach(key => {
+  ["province","city","county"].forEach(key => {
     const list = locs[key] || [];
     const el = document.getElementById("rank" + key.charAt(0).toUpperCase() + key.slice(1));
     let html = `<table class="rank-table">
@@ -285,7 +281,7 @@ function renderExtremes() {
   let html = "";
   cards.forEach(c => {
     const e = ext[c.key] || {};
-    const place = [e.province, e.city, e.county, e.town].filter(Boolean).join(" ");
+    const place = [e.province, e.city, e.county].filter(Boolean).join(" ");
     html += `<div class="extreme-card">
       <div class="extreme-label ${c.cls}">${c.label}</div>
       <div class="extreme-coords">${(e.lat||0).toFixed(4)}, ${(e.lng||0).toFixed(4)}</div>

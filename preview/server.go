@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"database/sql"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"math"
@@ -26,6 +27,8 @@ const (
 	durationMaxDist = 2000  // 2km in meters
 	cacheTTL        = 1 * time.Hour
 )
+
+var adminLevels = []string{"province", "city", "county"}
 
 func haversineM(lat1, lon1, lat2, lon2 float64) float64 {
 	const r = 6371000
@@ -51,6 +54,90 @@ var (
 	statsCache  = &statsCacheData{items: make(map[string]*cacheEntry)}
 	projectRoot string
 )
+
+type appConfig struct {
+	addr        string
+	dbPath      string
+	openBrowser bool
+	projectRoot string
+}
+
+func defaultProjectRoot() (string, error) {
+	root, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if filepath.Base(root) == "preview" {
+		root = filepath.Dir(root)
+	}
+	return root, nil
+}
+
+func newAppConfig(args []string) (appConfig, error) {
+	root, err := defaultProjectRoot()
+	if err != nil {
+		return appConfig{}, err
+	}
+
+	cfg := appConfig{
+		addr:        ":8000",
+		dbPath:      filepath.Join(root, "MyData.db"),
+		openBrowser: true,
+		projectRoot: root,
+	}
+
+	fs := flag.NewFlagSet("mydata-server", flag.ContinueOnError)
+	fs.StringVar(&cfg.addr, "addr", cfg.addr, "HTTP listen address, for example :8000 or 127.0.0.1:8000")
+	fs.StringVar(&cfg.dbPath, "db", cfg.dbPath, "path to MyData.db")
+	noOpen := fs.Bool("no-open", false, "do not open the browser after starting")
+	if err := fs.Parse(args); err != nil {
+		return cfg, err
+	}
+	cfg.openBrowser = !*noOpen
+	if !filepath.IsAbs(cfg.dbPath) {
+		cfg.dbPath = filepath.Join(cfg.projectRoot, cfg.dbPath)
+	}
+	return cfg, nil
+}
+
+func ensureDatabaseReady(dbPath string) error {
+	info, err := os.Stat(dbPath)
+	if os.IsNotExist(err) {
+		return fmt.Errorf("Database not found: %s. Run `python -m src.db` and import tracks before starting the server", dbPath)
+	}
+	if err != nil {
+		return fmt.Errorf("check database: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("database path is a directory: %s", dbPath)
+	}
+
+	probe, err := sql.Open("sqlite3", dbPath+"?mode=ro")
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer probe.Close()
+
+	var name string
+	err = probe.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='tracks'`).Scan(&name)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("Database is not initialized: %s. Run `python -m src.db` first", dbPath)
+	}
+	if err != nil {
+		return fmt.Errorf("read database schema: %w", err)
+	}
+	return nil
+}
+
+func browserURL(addr string) string {
+	if strings.HasPrefix(addr, ":") {
+		return "http://localhost" + addr
+	}
+	if strings.HasPrefix(addr, "0.0.0.0:") {
+		return "http://localhost:" + strings.TrimPrefix(addr, "0.0.0.0:")
+	}
+	return "http://" + addr
+}
 
 // ── Exclusion data (flight / train time ranges) ────────────
 
@@ -549,8 +636,8 @@ func buildStats(metric string, minDayDur int64, exclude string, excludeRaw strin
 	if metric == "duration" {
 		durTotals = levelDurationTotals(exclude, replaceFlight)
 	}
-	// coverages and extremes: kept for standalone rankings.html compat;
-	// map.html geo tab uses /api/stats?metric=geo for these instead
+	// The map.html geo tab uses /api/stats?metric=geo for these,
+	// but keep them here for older clients that still read /api/stats.
 	cov := coverages(exclude)
 	extremes := geoExtremes(exclude)
 
@@ -582,7 +669,6 @@ func buildStats(metric string, minDayDur int64, exclude string, excludeRaw strin
 				"province": locationRank("province", metric, exclude),
 				"city":     locationRank("city", metric, exclude),
 				"county":   locationRank("county", metric, exclude),
-				"town":     locationRank("town", metric, exclude),
 			}
 		}
 		if metric == "duration" {
@@ -629,7 +715,6 @@ func buildStats(metric string, minDayDur int64, exclude string, excludeRaw strin
 				"province": monthlyLocationRank("province", metric, exclude),
 				"city":     monthlyLocationRank("city", metric, exclude),
 				"county":   monthlyLocationRank("county", metric, exclude),
-				"town":     monthlyLocationRank("town", metric, exclude),
 			}
 		}
 	}
@@ -674,19 +759,19 @@ func geoExtremes(exclude string) map[string]interface{} {
 		var lng, lat float64
 		var dataTime int64
 		var timeVisually string
-		var province, city, county, town sql.NullString
+		var province, city, county sql.NullString
 		db.QueryRow(fmt.Sprintf(`
 			SELECT t.longitude, t.latitude, t.time_visually, t.data_time,
-			       tl.province, tl.city, tl.county, tl.town
+			       tl.province, tl.city, tl.county
 			FROM tracks t LEFT JOIN track_location tl ON t.id = tl.id
 			WHERE 1=1 %s
 			ORDER BY t.%s %s LIMIT 1`, excl, d.col, d.order),
-		).Scan(&lng, &lat, &timeVisually, &dataTime, &province, &city, &county, &town)
+		).Scan(&lng, &lat, &timeVisually, &dataTime, &province, &city, &county)
 		extremes[d.key] = map[string]interface{}{
 			"lng": lng, "lat": lat,
 			"time_visually": timeVisually, "data_time": dataTime,
 			"province": ns(province), "city": ns(city),
-			"county": ns(county), "town": ns(town),
+			"county": ns(county),
 		}
 	}
 	return extremes
@@ -728,14 +813,14 @@ func geoMonthlyExtremes(exclude string) []map[string]interface{} {
 				       t.longitude AS lng, t.latitude AS lat,
 				       t.altitude,
 				       t.time_visually, t.data_time,
-				       tl.province, tl.city, tl.county, tl.town,
+				       tl.province, tl.city, tl.county,
 				       '%s' AS dir,
 				       ROW_NUMBER() OVER (PARTITION BY strftime('%%Y-%%m', t.data_time, 'unixepoch') ORDER BY t.%s %s) AS rn
 				FROM tracks t LEFT JOIN track_location tl ON t.id = tl.id
 				WHERE 1=1 %s`, d.key, d.col, d.order, d.extra))
 	}
 
-	query := "SELECT month, lng, lat, altitude, time_visually, data_time, province, city, county, town, dir FROM (" +
+	query := "SELECT month, lng, lat, altitude, time_visually, data_time, province, city, county, dir FROM (" +
 		strings.Join(parts, " UNION ALL ") + ") WHERE rn = 1 ORDER BY month, dir"
 
 	rows, err := db.Query(query)
@@ -751,15 +836,15 @@ func geoMonthlyExtremes(exclude string) []map[string]interface{} {
 		var altitude sql.NullFloat64
 		var dataTime int64
 		var timeVisually string
-		var province, city, county, town sql.NullString
+		var province, city, county sql.NullString
 		var dir string
-		rows.Scan(&month, &lng, &lat, &altitude, &timeVisually, &dataTime, &province, &city, &county, &town, &dir)
+		rows.Scan(&month, &lng, &lat, &altitude, &timeVisually, &dataTime, &province, &city, &county, &dir)
 		item := map[string]interface{}{
 			"month": month, "dir": dir,
 			"lng": lng, "lat": lat,
 			"time_visually": timeVisually, "data_time": dataTime,
 			"province": ns(province), "city": ns(city),
-			"county": ns(county), "town": ns(town),
+			"county": ns(county),
 		}
 		if altitude.Valid {
 			item["altitude"] = altitude.Float64
@@ -855,14 +940,14 @@ func geoAltitudeExtremes(exclude string) map[string]interface{} {
 		var lng, lat, alt float64
 		var dataTime int64
 		var timeVisually string
-		var province, city, county, town sql.NullString
+		var province, city, county sql.NullString
 		err := db.QueryRow(fmt.Sprintf(`
 			SELECT t.longitude, t.latitude, t.altitude, t.time_visually, t.data_time,
-			       tl.province, tl.city, tl.county, tl.town
+			       tl.province, tl.city, tl.county
 			FROM tracks t LEFT JOIN track_location tl ON t.id = tl.id
 			WHERE t.accuracy < 30 AND t.speed < 100 AND (t.altitude > -50 OR (tl.city = '吐鲁番市' AND t.altitude > -300)) %s
 			ORDER BY t.altitude %s LIMIT 1`, excl, d.order),
-		).Scan(&lng, &lat, &alt, &timeVisually, &dataTime, &province, &city, &county, &town)
+		).Scan(&lng, &lat, &alt, &timeVisually, &dataTime, &province, &city, &county)
 		if err != nil {
 			continue
 		}
@@ -870,7 +955,7 @@ func geoAltitudeExtremes(exclude string) map[string]interface{} {
 			"lng": lng, "lat": lat, "altitude": alt,
 			"time_visually": timeVisually, "data_time": dataTime,
 			"province": ns(province), "city": ns(city),
-			"county": ns(county), "town": ns(town),
+			"county": ns(county),
 		}
 	}
 	return result
@@ -969,7 +1054,7 @@ func monthlyLocationRank(field, metric, exclude string) []map[string]interface{}
 // so NULL parent levels are gracefully omitted.
 func locationDurationRank(exclude string, replaceFlight bool) map[string][]map[string]interface{} {
 	rows, err := db.Query(`
-		SELECT t.data_time, t.longitude, t.latitude, tl.province, tl.city, tl.county, tl.town
+		SELECT t.data_time, t.longitude, t.latitude, tl.province, tl.city, tl.county
 		FROM tracks t
 		LEFT JOIN track_location tl ON t.id = tl.id
 		ORDER BY t.data_time, t.id`)
@@ -982,10 +1067,9 @@ func locationDurationRank(exclude string, replaceFlight bool) map[string][]map[s
 	provDur := map[string]int64{}
 	cityDur := map[string]int64{}
 	cntyDur := map[string]int64{}
-	townDur := map[string]int64{}
 
 	var prevDT *int64
-	var prevProv, prevCity, prevCnty, prevTown sql.NullString
+	var prevProv, prevCity, prevCnty sql.NullString
 
 	type row struct {
 		dt       int64
@@ -993,12 +1077,11 @@ func locationDurationRank(exclude string, replaceFlight bool) map[string][]map[s
 		prov     sql.NullString
 		city     sql.NullString
 		cnty     sql.NullString
-		town     sql.NullString
 	}
 	var all []row
 	for rows.Next() {
 		var r row
-		rows.Scan(&r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty, &r.town)
+		rows.Scan(&r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty)
 		if excludeTrack(r.dt, exclude) {
 			continue
 		}
@@ -1031,15 +1114,12 @@ func locationDurationRank(exclude string, replaceFlight bool) map[string][]map[s
 			if r.cnty.Valid && prevCnty.Valid && r.cnty.String == prevCnty.String {
 				cntyDur[r.cnty.String] += dt
 			}
-			if r.town.Valid && prevTown.Valid && r.town.String == prevTown.String {
-				townDur[r.town.String] += dt
-			}
 		}
-		allEmpty := !r.prov.Valid && !r.city.Valid && !r.cnty.Valid && !r.town.Valid
+		allEmpty := !r.prov.Valid && !r.city.Valid && !r.cnty.Valid
 		if !allEmpty {
 			prevDT = &r.dt
 		}
-		prevProv, prevCity, prevCnty, prevTown = r.prov, r.city, r.cnty, r.town
+		prevProv, prevCity, prevCnty = r.prov, r.city, r.cnty
 	}
 
 	top50 := func(m map[string]int64) []map[string]interface{} {
@@ -1069,14 +1149,13 @@ func locationDurationRank(exclude string, replaceFlight bool) map[string][]map[s
 		"province": top50(provDur),
 		"city":     top50(cityDur),
 		"county":   top50(cntyDur),
-		"town":     top50(townDur),
 	}
 }
 
 func monthlyLocationDurationRank(exclude string, replaceFlight bool) map[string][]map[string]interface{} {
 	rows, err := db.Query(`
 		SELECT strftime('%Y-%m', t.data_time, 'unixepoch') AS month,
-		       t.data_time, t.longitude, t.latitude, tl.province, tl.city, tl.county, tl.town
+		       t.data_time, t.longitude, t.latitude, tl.province, tl.city, tl.county
 		FROM tracks t
 		LEFT JOIN track_location tl ON t.id = tl.id
 		ORDER BY t.data_time, t.id`)
@@ -1090,24 +1169,23 @@ func monthlyLocationDurationRank(exclude string, replaceFlight bool) map[string]
 	initLevel := func(month string) {
 		if durMap[month] == nil {
 			durMap[month] = map[string]map[string]int64{
-				"province": {}, "city": {}, "county": {}, "town": {},
+				"province": {}, "city": {}, "county": {},
 			}
 		}
 	}
 
 	type row struct {
-		month string
-		dt    int64
+		month    string
+		dt       int64
 		lng, lat float64
-		prov  sql.NullString
-		city  sql.NullString
-		cnty  sql.NullString
-		town  sql.NullString
+		prov     sql.NullString
+		city     sql.NullString
+		cnty     sql.NullString
 	}
 	var prev *row
 	for rows.Next() {
 		var r row
-		rows.Scan(&r.month, &r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty, &r.town)
+		rows.Scan(&r.month, &r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty)
 		if excludeTrack(r.dt, exclude) {
 			continue
 		}
@@ -1123,11 +1201,8 @@ func monthlyLocationDurationRank(exclude string, replaceFlight bool) map[string]
 			if r.cnty.Valid && prev.cnty.Valid && r.cnty.String == prev.cnty.String {
 				durMap[r.month]["county"][r.cnty.String] += dt
 			}
-			if r.town.Valid && prev.town.Valid && r.town.String == prev.town.String {
-				durMap[r.month]["town"][r.town.String] += dt
-			}
 		}
-		allEmpty := !r.prov.Valid && !r.city.Valid && !r.cnty.Valid && !r.town.Valid
+		allEmpty := !r.prov.Valid && !r.city.Valid && !r.cnty.Valid
 		if !allEmpty {
 			prev = &r
 		}
@@ -1135,7 +1210,7 @@ func monthlyLocationDurationRank(exclude string, replaceFlight bool) map[string]
 
 	// convert to []map per month per level
 	result := map[string][]map[string]interface{}{}
-	for level := range map[string]bool{"province": true, "city": true, "county": true, "town": true} {
+	for _, level := range adminLevels {
 		var all []map[string]interface{}
 		for month, lv := range durMap {
 			for name, dur := range lv[level] {
@@ -1303,7 +1378,7 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 		SELECT strftime('%Y-%m-%d', t.data_time, 'unixepoch') AS day,
 		       strftime('%Y-%W', t.data_time, 'unixepoch') AS week,
 		       strftime('%Y-%m', t.data_time, 'unixepoch') AS month,
-		       t.data_time, tl.province, tl.city, tl.county, tl.town
+		       t.data_time, tl.province, tl.city, tl.county
 		FROM tracks t LEFT JOIN track_location tl ON t.id = tl.id
 		ORDER BY t.data_time, t.id`)
 	if err != nil {
@@ -1314,13 +1389,12 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 	type row struct {
 		day, week, month string
 		dt               int64
-		lng, lat         float64
-		prov, city, cnty, town sql.NullString
+		prov, city, cnty sql.NullString
 	}
 	var all []row
 	for rows.Next() {
 		var r row
-		rows.Scan(&r.day, &r.week, &r.month, &r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty, &r.town)
+		rows.Scan(&r.day, &r.week, &r.month, &r.dt, &r.prov, &r.city, &r.cnty)
 		if excludeTrack(r.dt, exclude) {
 			continue
 		}
@@ -1329,7 +1403,7 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 
 	// day-location durations: dur[level][day][locName] = seconds
 	dur := map[string]map[string]map[string]int64{
-		"province": {}, "city": {}, "county": {}, "town": {},
+		"province": {}, "city": {}, "county": {},
 	}
 	locCol := map[string]func(r row) (string, bool){
 		"province": func(r row) (string, bool) { return r.prov.String, r.prov.Valid },
@@ -1342,12 +1416,6 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 		"county": func(r row) (string, bool) {
 			if r.prov.Valid && r.city.Valid && r.cnty.Valid {
 				return r.prov.String + "·" + r.city.String + "·" + r.cnty.String, true
-			}
-			return "", false
-		},
-		"town": func(r row) (string, bool) {
-			if r.prov.Valid && r.city.Valid && r.cnty.Valid && r.town.Valid {
-				return r.prov.String + "·" + r.city.String + "·" + r.cnty.String + "·" + r.town.String, true
 			}
 			return "", false
 		},
@@ -1379,10 +1447,10 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 	weeklyMap := map[string]int64{}
 	monthlyMap := map[string]int64{}
 	locMaps := map[string]map[string]int64{
-		"province": {}, "city": {}, "county": {}, "town": {},
+		"province": {}, "city": {}, "county": {},
 	}
 	mlMaps := map[string]map[string]map[string]int64{ // mlMaps[level][month][loc] = count
-		"province": {}, "city": {}, "county": {}, "town": {},
+		"province": {}, "city": {}, "county": {},
 	}
 	monthSet := map[string]bool{}
 	monthOrder := []string{}
@@ -1458,7 +1526,7 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 		return out
 	}
 	locRank := map[string][]map[string]interface{}{}
-	for _, lv := range []string{"province", "city", "county", "town"} {
+	for _, lv := range adminLevels {
 		locRank[lv] = top50Name(locMaps[lv])
 	}
 
@@ -1470,7 +1538,7 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 
 	// build monthly locations per level (already uses "name" field)
 	mlRank := map[string][]map[string]interface{}{}
-	for _, lv := range []string{"province", "city", "county", "town"} {
+	for _, lv := range adminLevels {
 		var all []map[string]interface{}
 		for month, locs := range mlMaps[lv] {
 			for name, cnt := range locs {
@@ -1503,13 +1571,13 @@ func computeDayStats(thresholdSec int64, exclude string, replaceFlight bool) map
 	}
 
 	return map[string]interface{}{
-		"day_pairs":          dayPairs,
-		"daily":              top50(dailyMap),
-		"weekly":             top50(weeklyMap),
-		"monthly":            top50(monthlyMap),
-		"locations":          locRank,
-		"monthly_totals":     monthlyTotals,
-		"monthly_locations":  mlRank,
+		"day_pairs":         dayPairs,
+		"daily":             top50(dailyMap),
+		"weekly":            top50(weeklyMap),
+		"monthly":           top50(monthlyMap),
+		"locations":         locRank,
+		"monthly_totals":    monthlyTotals,
+		"monthly_locations": mlRank,
 	}
 }
 
@@ -1536,7 +1604,7 @@ type chainRec struct {
 func buildContinuousChains(exclude string, replaceFlight bool) map[string][]chainRec {
 	rows, err := db.Query(`
 		SELECT t.data_time, t.longitude, t.latitude, t.time_visually,
-		       tl.province, tl.city, tl.county, tl.town
+		       tl.province, tl.city, tl.county
 		FROM tracks t
 		LEFT JOIN track_location tl ON t.id = tl.id
 		ORDER BY t.data_time, t.id`)
@@ -1545,20 +1613,20 @@ func buildContinuousChains(exclude string, replaceFlight bool) map[string][]chai
 	}
 	defer rows.Close()
 
-	levels := []string{"province", "city", "county", "town"}
+	levels := adminLevels
 	chains := map[string][]chainRec{
-		"province": {}, "city": {}, "county": {}, "town": {},
+		"province": {}, "city": {}, "county": {},
 	}
 	current := map[string]*chainRec{
-		"province": nil, "city": nil, "county": nil, "town": nil,
+		"province": nil, "city": nil, "county": nil,
 	}
 
 	for rows.Next() {
 		var dt int64
 		var lng, lat float64
 		var tv string
-		var prov, city, cnty, town sql.NullString
-		rows.Scan(&dt, &lng, &lat, &tv, &prov, &city, &cnty, &town)
+		var prov, city, cnty sql.NullString
+		rows.Scan(&dt, &lng, &lat, &tv, &prov, &city, &cnty)
 		if excludeTrack(dt, exclude) {
 			continue
 		}
@@ -1568,7 +1636,6 @@ func buildContinuousChains(exclude string, replaceFlight bool) map[string][]chai
 			"province": prov.String,
 			"city":     city.String,
 			"county":   cnty.String,
-			"town":     town.String,
 		}
 
 		for _, lv := range levels {
@@ -1720,7 +1787,6 @@ func levelDayPairs(exclude string) map[string]int64 {
 		{"province", "tl.province"},
 		{"city", "COALESCE(tl.province||'·','')||tl.city"},
 		{"county", "COALESCE(tl.province||'·','')||COALESCE(tl.city||'·','')||tl.county"},
-		{"town", "COALESCE(tl.province||'·','')||COALESCE(tl.city||'·','')||COALESCE(tl.county||'·','')||tl.town"},
 	}
 	for _, lv := range levels {
 		var n int64
@@ -1735,7 +1801,7 @@ func levelDayPairs(exclude string) map[string]int64 {
 
 func levelDurationTotals(exclude string, replaceFlight bool) map[string]int64 {
 	rows, err := db.Query(`
-		SELECT t.data_time, t.longitude, t.latitude, tl.province, tl.city, tl.county, tl.town
+		SELECT t.data_time, t.longitude, t.latitude, tl.province, tl.city, tl.county
 		FROM tracks t LEFT JOIN track_location tl ON t.id = tl.id
 		ORDER BY t.data_time, t.id`)
 	if err != nil {
@@ -1743,7 +1809,7 @@ func levelDurationTotals(exclude string, replaceFlight bool) map[string]int64 {
 	}
 	defer rows.Close()
 
-	result := map[string]int64{"province": 0, "city": 0, "county": 0, "town": 0}
+	result := map[string]int64{"province": 0, "city": 0, "county": 0}
 
 	type row struct {
 		dt       int64
@@ -1751,12 +1817,11 @@ func levelDurationTotals(exclude string, replaceFlight bool) map[string]int64 {
 		prov     sql.NullString
 		city     sql.NullString
 		cnty     sql.NullString
-		town     sql.NullString
 	}
 	var prev *row
 	for rows.Next() {
 		var r row
-		rows.Scan(&r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty, &r.town)
+		rows.Scan(&r.dt, &r.lng, &r.lat, &r.prov, &r.city, &r.cnty)
 		if excludeTrack(r.dt, exclude) {
 			continue
 		}
@@ -1771,11 +1836,8 @@ func levelDurationTotals(exclude string, replaceFlight bool) map[string]int64 {
 			if r.cnty.Valid && prev.cnty.Valid && r.cnty.String == prev.cnty.String {
 				result["county"] += dt
 			}
-			if r.town.Valid && prev.town.Valid && r.town.String == prev.town.String {
-				result["town"] += dt
-			}
 		}
-		allEmpty := !r.prov.Valid && !r.city.Valid && !r.cnty.Valid && !r.town.Valid
+		allEmpty := !r.prov.Valid && !r.city.Valid && !r.cnty.Valid
 		if !allEmpty {
 			prev = &r
 		}
@@ -1790,7 +1852,6 @@ func coverages(exclude string) map[string]int64 {
 		{"province", "tl.province"},
 		{"city", "tl.city"},
 		{"county", "tl.county"},
-		{"town", "tl.town"},
 	}
 	for _, lv := range levels {
 		var n int64
@@ -1812,9 +1873,6 @@ func locHierarchy(field string) (nameExpr, groupCols string) {
 	case "county":
 		return "COALESCE(tl.province || '·', '') || COALESCE(tl.city || '·', '') || tl.county",
 			"tl.province, tl.city, tl.county"
-	case "town":
-		return "COALESCE(tl.province || '·', '') || COALESCE(tl.city || '·', '') || COALESCE(tl.county || '·', '') || tl.town",
-			"tl.province, tl.city, tl.county, tl.town"
 	}
 	return "tl." + field, "tl." + field
 }
@@ -1903,7 +1961,7 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 	// Count/days/points are filtered to the band below.
 	rows, err := db.Query(`
 		SELECT t.longitude, t.latitude, t.data_time, t.time_visually,
-		       tl.province, tl.city, tl.county, tl.town
+		       tl.province, tl.city, tl.county
 		FROM tracks t LEFT JOIN track_location tl ON t.id = tl.id
 		ORDER BY t.data_time, t.id`)
 	if err != nil {
@@ -1913,15 +1971,15 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	type pt struct {
-		lng, lat float64
-		dt       int64
-		tv       string
-		prov, city, cnty, town sql.NullString
+		lng, lat         float64
+		dt               int64
+		tv               string
+		prov, city, cnty sql.NullString
 	}
 	var allPts []pt
 	for rows.Next() {
 		var p pt
-		rows.Scan(&p.lng, &p.lat, &p.dt, &p.tv, &p.prov, &p.city, &p.cnty, &p.town)
+		rows.Scan(&p.lng, &p.lat, &p.dt, &p.tv, &p.prov, &p.city, &p.cnty)
 		if excludeTrack(p.dt, exclude) {
 			continue
 		}
@@ -1951,14 +2009,39 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Aggregate admin levels
-	provMap := map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }{}
-	cityMap := map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }{}
-	cntyMap := map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }{}
-	townMap := map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }{}
+	provMap := map[string]*struct {
+		cnt, days int64
+		dur       int64
+		daySet    map[string]bool
+	}{}
+	cityMap := map[string]*struct {
+		cnt, days int64
+		dur       int64
+		daySet    map[string]bool
+	}{}
+	cntyMap := map[string]*struct {
+		cnt, days int64
+		dur       int64
+		daySet    map[string]bool
+	}{}
 
-	getOrCreate := func(m map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }, k string) *struct{ cnt, days int64; dur int64; daySet map[string]bool } {
-		if v, ok := m[k]; ok { return v }
-		v := &struct{ cnt, days int64; dur int64; daySet map[string]bool }{daySet: map[string]bool{}}
+	getOrCreate := func(m map[string]*struct {
+		cnt, days int64
+		dur       int64
+		daySet    map[string]bool
+	}, k string) *struct {
+		cnt, days int64
+		dur       int64
+		daySet    map[string]bool
+	} {
+		if v, ok := m[k]; ok {
+			return v
+		}
+		v := &struct {
+			cnt, days int64
+			dur       int64
+			daySet    map[string]bool
+		}{daySet: map[string]bool{}}
 		m[k] = v
 		return v
 	}
@@ -1976,7 +2059,6 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 		nameProv := p.prov.String
 		nameCity := p.city.String
 		nameCnty := p.cnty.String
-		nameTown := p.town.String
 
 		dayStr := ""
 		if len(p.tv) >= 10 {
@@ -1993,13 +2075,16 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 			}
 
 			for _, pair := range []struct {
-				m    map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }
+				m map[string]*struct {
+					cnt, days int64
+					dur       int64
+					daySet    map[string]bool
+				}
 				name string
 			}{
 				{provMap, nameProv},
 				{cityMap, nameCity},
 				{cntyMap, nameCnty},
-				{townMap, nameTown},
 			} {
 				if pair.name == "" {
 					continue
@@ -2022,13 +2107,16 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 					dayDurs[dayStr] += dt
 				}
 				for _, pair := range []struct {
-					m    map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }
+					m map[string]*struct {
+						cnt, days int64
+						dur       int64
+						daySet    map[string]bool
+					}
 					name string
 				}{
 					{provMap, nameProv},
 					{cityMap, nameCity},
 					{cntyMap, nameCnty},
-					{townMap, nameTown},
 				} {
 					if pair.name == "" {
 						continue
@@ -2063,7 +2151,11 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build location rank arrays
-	topN := func(m map[string]*struct{ cnt, days int64; dur int64; daySet map[string]bool }) []map[string]interface{} {
+	topN := func(m map[string]*struct {
+		cnt, days int64
+		dur       int64
+		daySet    map[string]bool
+	}) []map[string]interface{} {
 		type entry struct {
 			name string
 			cnt  int64
@@ -2092,33 +2184,33 @@ func handleBandDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, map[string]interface{}{
-		"band":      band,
-		"type":      bandType,
-		"count":     totalCount,
-		"days":      totalDays,
-		"duration":  totalDur,
-		"points":    sampled,
+		"band":     band,
+		"type":     bandType,
+		"count":    totalCount,
+		"days":     totalDays,
+		"duration": totalDur,
+		"points":   sampled,
 		"locations": map[string]interface{}{
 			"province": topN(provMap),
 			"city":     topN(cityMap),
 			"county":   topN(cntyMap),
-			"town":     topN(townMap),
 		},
 	})
 }
 
 func main() {
 	var err error
-	projectRoot, err = os.Getwd()
+	cfg, err := newAppConfig(os.Args[1:])
 	if err != nil {
 		log.Fatal(err)
 	}
-	if filepath.Base(projectRoot) == "preview" {
-		projectRoot = filepath.Dir(projectRoot)
+	projectRoot = cfg.projectRoot
+
+	if err := ensureDatabaseReady(cfg.dbPath); err != nil {
+		log.Fatal(err)
 	}
 
-	dbPath := filepath.Join(projectRoot, "MyData.db")
-	db, err = sql.Open("sqlite3", dbPath+"?_journal_mode=WAL")
+	db, err = sql.Open("sqlite3", cfg.dbPath+"?_journal_mode=WAL")
 	if err != nil {
 		log.Fatalf("open db: %v", err)
 	}
@@ -2130,7 +2222,7 @@ func main() {
 
 	mux.HandleFunc("/api/tracks", handleTracks)
 	mux.HandleFunc("/api/stats", handleStats)
-		mux.HandleFunc("/api/band_detail", handleBandDetail)
+	mux.HandleFunc("/api/band_detail", handleBandDetail)
 
 	previewDir := filepath.Join(projectRoot, "preview")
 	fs := http.FileServer(http.Dir(previewDir))
@@ -2146,11 +2238,13 @@ func main() {
 	handler = corsMiddleware(handler)
 	handler = gzipMiddleware(handler)
 
-	addr := ":8000"
-	url := "http://localhost" + addr
+	addr := cfg.addr
+	url := browserURL(addr)
 	fmt.Printf("mydata-server → %s\n", url)
 
-	openBrowser(url)
+	if cfg.openBrowser {
+		openBrowser(url)
+	}
 
 	if err := http.ListenAndServe(addr, handler); err != nil {
 		log.Fatal(err)
