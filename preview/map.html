@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MyData — 轨迹可视化</title>
+  <script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
+  <link href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <link rel="stylesheet" href="css/map.css?v=8" />
+</head>
+
+<body>
+  <!-- Header tabs -->
+  <header class="top-header">
+    <span class="header-title">MyData</span>
+    <nav class="header-tabs" id="headerModeTabs">
+      <button class="mode-btn active" data-mode="dot" title="圆点">● 圆点</button>
+      <button class="mode-btn" data-mode="arrow" title="箭头">→ 箭头</button>
+      <button class="mode-btn" data-mode="heat" title="热力">⊙ 热力</button>
+      <button class="mode-btn" data-mode="block" title="区块">▦ 区块</button>
+    </nav>
+    <nav class="header-tabs" id="headerRankTabs">
+      <button class="rank-mtab active" data-m="geo">地理</button>
+      <button class="rank-mtab" data-m="count">点数</button>
+      <button class="rank-mtab" data-m="days">日数</button>
+      <button class="rank-mtab" data-m="duration">停留时长</button>
+    </nav>
+    <button class="settings-btn" id="settingsToggle" title="设置">⚙</button>
+    <nav class="header-tabs">
+      <button class="htab active" data-page="map">地图</button>
+      <button class="htab" data-page="rankings">排行</button>
+    </nav>
+  </header>
+
+  <!-- Map page -->
+  <div class="page active" id="pageMap">
+    <div class="map-wrap">
+      <div id="map"></div>
+      <span id="zoomLevel" class="zoom-level"></span>
+      <div class="map-loading hidden" id="mapLoading">
+        <span class="loading-ring"></span>
+        <span class="loading-text">加载轨迹数据...</span>
+      </div>
+      <div class="map-controls" id="mapControls">
+        <label for="styleSelect">底图</label>
+        <select id="styleSelect"></select>
+        <button class="control-btn" id="resetViewBtn" title="复位到全量数据视野">复位</button>
+        <button class="control-btn" id="exportBtn" title="导出筛选后的数据为 XLSX">导出</button>
+        <button class="control-btn filter-toggle" id="filterToggle">筛选 ▾</button>
+        <button class="control-btn config-toggle" id="configToggle">配置 ▸</button>
+        <div class="config-panel hidden" id="configPanel">
+          <div class="cfg-section" id="cfgDotSection">
+            <span class="cfg-section-title">圆点</span>
+            <div class="cfg-row">
+              <label>大小</label><input type="range" id="cfgDotSize" min="1" max="8" value="3" step="0.5" /><span class="cfg-val" id="cfgDotSizeVal">3px</span>
+            </div>
+            <div class="cfg-row">
+              <label>颜色</label><input type="color" id="cfgDotColor" value="#3b82f6" /><span class="cfg-hex" id="cfgDotColorHex">#3b82f6</span>
+            </div>
+            <div class="cfg-row">
+              <label>不透明度</label><input type="range" id="cfgDotAlpha" min="10" max="100" value="60" /><span class="cfg-val" id="cfgDotAlphaVal">60%</span>
+            </div>
+          </div>
+          <div class="cfg-section" id="cfgArrowSection">
+            <span class="cfg-section-title">箭头线段</span>
+            <div class="cfg-row">
+              <label>长度</label><input type="range" id="cfgArrowLen" min="6" max="40" value="14" /><span class="cfg-val" id="cfgArrowLenVal">14px</span>
+            </div>
+            <div class="cfg-row">
+              <label>线宽</label><input type="range" id="cfgArrowWidth" min="1" max="6" value="2" step="0.5" /><span class="cfg-val" id="cfgArrowWidthVal">2px</span>
+            </div>
+            <div class="cfg-row">
+              <label>箭头尖</label><input type="range" id="cfgHeadLen" min="2" max="12" value="5" /><span class="cfg-val" id="cfgHeadLenVal">5px</span>
+            </div>
+            <div class="cfg-row">
+              <label>颜色</label><input type="color" id="cfgArrowColor" value="#2563eb" /><span class="cfg-hex" id="cfgArrowColorHex">#2563eb</span>
+            </div>
+            <div class="cfg-row">
+              <label>尖颜色</label><input type="color" id="cfgHeadColor" value="#3b82f6" /><span class="cfg-hex" id="cfgHeadColorHex">#3b82f6</span>
+            </div>
+            <div class="cfg-row">
+              <label>不透明度</label><input type="range" id="cfgArrowAlpha" min="10" max="100" value="72" /><span class="cfg-val" id="cfgArrowAlphaVal">72%</span>
+            </div>
+          </div>
+          <div class="cfg-section" id="cfgHeatSection">
+            <span class="cfg-section-title">热力图</span>
+            <div class="cfg-row">
+              <label>半径</label><input type="range" id="cfgHeatRadius" min="5" max="100" value="40" step="1" /><span class="cfg-val" id="cfgHeatRadiusVal">50px</span>
+            </div>
+            <div class="cfg-row">
+              <label>强度</label><input type="range" id="cfgHeatIntensity" min="1" max="100" value="50" step="1" /><span class="cfg-val" id="cfgHeatIntensityVal">50%</span>
+            </div>
+            <div class="cfg-row">
+              <label>渐变</label>
+              <select id="cfgHeatTheme" class="filter-select" style="flex:1;min-width:0;">
+                <option value="blue-red">经典蓝红</option>
+                <option value="green-red">绿红</option>
+                <option value="purple-orange">紫橙</option>
+                <option value="cool">冷蓝</option>
+              </select>
+            </div>
+            <div class="cfg-row">
+              <label>指标</label>
+              <select id="cfgHeatMetric" class="filter-select" style="flex:1;min-width:0;">
+                <option value="count">点密度</option>
+                <option value="duration">停留时长</option>
+                <option value="days">日数</option>
+              </select>
+            </div>
+            <div class="cfg-row">
+              <label>网格大小</label><input type="range" id="cfgHeatGridSize" min="5" max="200" value="20" step="1" /><span class="cfg-val" id="cfgHeatGridSizeVal">0.020°</span>
+            </div>
+          </div>
+          <div class="cfg-section" id="cfgBlockSection" style="display:none;">
+            <span class="cfg-section-title">区块</span>
+            <div class="cfg-row">
+              <label>格大小</label><input type="range" id="cfgBlockCellSize" min="30" max="2000" value="500" step="1" /><span class="cfg-val" id="cfgBlockCellSizeVal">0.500°</span>
+            </div>
+            <div class="cfg-row">
+              <label>指标</label>
+              <select id="cfgBlockMetric" class="filter-select" style="flex:1;min-width:0;">
+                <option value="count">点数</option>
+                <option value="duration">停留时长</option>
+                <option value="days">日数</option>
+              </select>
+            </div>
+            <div class="cfg-row">
+              <label>低值色</label><input type="color" id="cfgBlockLowColor" value="#3b82f6" /><span class="cfg-hex" id="cfgBlockLowColorHex">#3b82f6</span>
+            </div>
+            <div class="cfg-row">
+              <label>高值色</label><input type="color" id="cfgBlockHighColor" value="#ef4444" /><span class="cfg-hex" id="cfgBlockHighColorHex">#ef4444</span>
+            </div>
+            <div class="cfg-row">
+              <label>不透明度</label><input type="range" id="cfgBlockAlpha" min="10" max="100" value="70" /><span class="cfg-val" id="cfgBlockAlphaVal">70%</span>
+            </div>
+            <div class="cfg-row">
+              <input type="checkbox" id="cfgBlockLabels" checked />
+              <label for="cfgBlockLabels" style="width:auto;flex:none;font-size:12px;color:var(--muted);">显示数值</label>
+            </div>
+            <div class="cfg-row">
+              <label>最少</label><input type="range" id="cfgBlockMinFilter" min="0" max="100" value="0" /><span class="cfg-val" id="cfgBlockMinFilterVal">≥ 0%</span>
+            </div>
+          </div>
+          <div class="cfg-section" id="cfgSampleSection">
+            <span class="cfg-section-title">采样</span>
+            <div class="cfg-row">
+              <label>密度</label><input type="range" id="cfgSampleLevel" min="1" max="6" value="3" step="1" /><span class="cfg-val" id="cfgSampleLevelVal">均衡</span>
+            </div>
+            <div class="cfg-row">
+              <label>最大间距</label><input type="range" id="cfgSampleGap" min="0.1" max="30" value="5" step="0.1" /><span class="cfg-val" id="cfgSampleGapVal">5px</span>
+            </div>
+          </div>
+        </div>
+        <div class="filter-panel hidden" id="filterPanel">
+          <div class="filter-group">
+            <label class="filter-label">月份</label>
+            <select id="filterMonth" class="filter-select">
+              <option value="">全部</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label class="filter-label">时间范围</label>
+            <div class="filter-range">
+              <input type="datetime-local" id="filterTimeFrom" />
+              <span class="filter-sep">—</span>
+              <input type="datetime-local" id="filterTimeTo" />
+            </div>
+          </div>
+          <div class="filter-group">
+            <label class="filter-label">速度 (km/h)</label>
+            <div class="dual-range" id="speedDual">
+              <div class="dual-track"></div>
+              <input type="range" id="filterSpeedMin" class="dual-min" min="0" max="300" value="0" step="5" />
+              <input type="range" id="filterSpeedMax" class="dual-max" min="0" max="300" value="300" step="5" />
+            </div>
+            <div class="dual-labels">
+              <span id="filterSpeedMinVal">0</span>
+              <span id="filterSpeedMaxVal">300</span>
+            </div>
+          </div>
+          <div class="filter-group">
+            <label class="filter-label">距离 (m)</label>
+            <div class="dual-range" id="distDual">
+              <div class="dual-track"></div>
+              <input type="range" id="filterDistMin" class="dual-min" min="0" max="5000" value="0" step="5">
+              <input type="range" id="filterDistMax" class="dual-max" min="0" max="5000" value="5000" step="5">
+            </div>
+            <div class="dual-labels">
+              <span id="filterDistMinVal">0 m</span>
+              <span id="filterDistMaxVal">5,000 m</span>
+            </div>
+          </div>
+          <div class="filter-group">
+            <label class="filter-label">单日最少停留</label>
+            <input type="range" id="filterMinDayDur" min="0" max="300" value="0" step="10" style="width:100%;margin:4px 0;">
+            <div style="text-align:right;"><span id="filterMinDayDurVal">不限</span></div>
+          </div>
+          <button class="filter-reset-link" id="filterReset">重置筛选</button>
+          <div class="filter-status" id="filterStatus"></div>
+        </div>
+        <div class="block-popup hidden" id="blockPopup">
+          <button class="block-popup-close" id="blockPopupClose">&times;</button>
+          <div class="block-popup-header" id="blockPopupHeader"></div>
+          <div class="block-popup-stats" id="blockPopupStats"></div>
+          <div class="block-popup-chart" id="blockPopupChart"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings overlay -->
+  <div class="settings-overlay hidden" id="settingsOverlay">
+    <div class="settings-panel">
+      <div class="settings-header">
+        <span>设置</span>
+        <button class="settings-close" id="settingsClose">✕</button>
+      </div>
+      <div class="settings-body">
+        <label class="settings-item">
+          <input type="checkbox" id="ignoreFlight" />
+          <span>忽略飞机轨迹</span>
+        </label>
+        <label class="settings-item">
+          <input type="checkbox" id="ignoreTrain" />
+          <span>忽略火车轨迹</span>
+        </label>
+        <label class="settings-item">
+          <input type="checkbox" id="replaceFlight" />
+          <span>规范飞机轨迹</span>
+        </label>
+        <p class="settings-hint">"规范飞机" 与 "忽略飞机" 互斥，同时只能勾选一个。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rankings page -->
+  <div class="page" id="pageRankings">
+    <div class="rankings-container" id="rankingsContent">
+      <div class="loading">加载中...</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { startMap } from "./js/map-main.js?v=2";
+    import { initTracks } from "./js/map-tracks.js?v=5";
+    import { initDashboard } from "./js/map-dashboard.js?v=12";
+
+    // ── Settings ──────────────────────────────────────────────
+    const SETTINGS_KEY = "mydata_settings";
+    function loadSettings() {
+      try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        return raw ? JSON.parse(raw) : { ignoreFlight: false, ignoreTrain: false, replaceFlight: false };
+      } catch { return { ignoreFlight: false, ignoreTrain: false, replaceFlight: false }; }
+    }
+    function saveSettings(s) { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); }
+
+    let settings = loadSettings();
+    const elIgnoreFlight = document.getElementById("ignoreFlight");
+    const elIgnoreTrain = document.getElementById("ignoreTrain");
+    const elReplaceFlight = document.getElementById("replaceFlight");
+
+    function applySettingsUI() {
+      elIgnoreFlight.checked = settings.ignoreFlight;
+      elIgnoreTrain.checked = settings.ignoreTrain;
+      elReplaceFlight.checked = settings.replaceFlight;
+    }
+    applySettingsUI();
+
+    function getExcludeParam() {
+      const f = settings.ignoreFlight;
+      const t = settings.ignoreTrain;
+      if (f && t) return "all";
+      if (f) return "flight";
+      if (t) return "train";
+      return "none";
+    }
+    function getReplaceFlight() { return settings.replaceFlight; }
+
+    function buildTrackURL() {
+      const p = new URLSearchParams({ compact: "1", exclude: getExcludeParam() });
+      if (getReplaceFlight()) p.set("replace_flight", "true");
+      return "/api/tracks?" + p.toString();
+    }
+    function buildStatsURL(metric, minDayDur) {
+      const p = new URLSearchParams({ exclude: getExcludeParam() });
+      if (metric) p.set("metric", metric);
+      if (minDayDur) p.set("min_day_dur", minDayDur);
+      if (getReplaceFlight()) p.set("replace_flight", "true");
+      return "/api/stats?" + p.toString();
+    }
+    window._buildTrackURL = buildTrackURL;
+    window._buildStatsURL = buildStatsURL;
+
+    function onSettingsChange() {
+      saveSettings(settings);
+      // trigger reload via custom event
+      window.dispatchEvent(new CustomEvent("settings-changed"));
+    }
+
+    elIgnoreFlight.addEventListener("change", () => {
+      settings.ignoreFlight = elIgnoreFlight.checked;
+      if (settings.ignoreFlight) { settings.replaceFlight = false; elReplaceFlight.checked = false; }
+      onSettingsChange();
+    });
+    elIgnoreTrain.addEventListener("change", () => {
+      settings.ignoreTrain = elIgnoreTrain.checked;
+      onSettingsChange();
+    });
+    elReplaceFlight.addEventListener("change", () => {
+      settings.replaceFlight = elReplaceFlight.checked;
+      if (settings.replaceFlight) { settings.ignoreFlight = false; elIgnoreFlight.checked = false; }
+      onSettingsChange();
+    });
+
+    // Settings panel toggle
+    const settingsOverlay = document.getElementById("settingsOverlay");
+    document.getElementById("settingsToggle").addEventListener("click", () => {
+      settingsOverlay.classList.remove("hidden");
+    });
+    document.getElementById("settingsClose").addEventListener("click", () => {
+      settingsOverlay.classList.add("hidden");
+    });
+    settingsOverlay.addEventListener("click", (e) => {
+      if (e.target === settingsOverlay) settingsOverlay.classList.add("hidden");
+    });
+
+    // Page switching
+    function switchToPage(page) {
+      document.querySelectorAll(".htab").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+      document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+      document.getElementById("page" + page.charAt(0).toUpperCase() + page.slice(1)).classList.add("active");
+    }
+    document.querySelectorAll(".htab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        switchToPage(btn.dataset.page);
+        if (btn.dataset.page === "rankings") {
+          document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+          document.querySelectorAll(".rank-mtab").forEach(b => b.classList.toggle("active", b.dataset.m === window._rankMetric));
+          initDashboard();
+        } else {
+          const m = window._currentMode || "dot";
+          document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
+          document.querySelectorAll(".rank-mtab").forEach(b => b.classList.remove("active"));
+        }
+      });
+    });
+
+    // Rank metric tabs
+    window._rankMetric = "geo";
+    window._minDayDur = 0;
+    window._rankMinDayDur = 0;
+    // sync initial active state
+    document.querySelectorAll(".rank-mtab").forEach(b => b.classList.toggle("active", b.dataset.m === "geo"));
+    document.querySelectorAll(".rank-mtab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        window._rankMetric = btn.dataset.m;
+        document.querySelectorAll(".rank-mtab").forEach(b => b.classList.toggle("active", b.dataset.m === btn.dataset.m));
+        const rankingsPage = document.getElementById("pageRankings");
+        if (rankingsPage.classList.contains("active")) {
+          initDashboard();
+        } else {
+          switchToPage("rankings");
+          document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+          initDashboard();
+        }
+      });
+    });
+
+    const map = startMap();
+
+    function onMapReady() {
+      initTracks(map);
+    }
+    if (map.loaded()) {
+      onMapReady();
+    } else {
+      map.on("load", onMapReady);
+    }
+  </script>
+</body>
+</html>

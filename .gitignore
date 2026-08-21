@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Runtime database
+MyData.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# User data
+data/update/backUpData*.csv
+data/raw/train/train.xlsx
+data/raw/flight/Variflight_*.csv
+data/raw/flight/flight_routes.csv
+
+# Build outputs
+mydata-server
+preview/mydata
+preview/mydata-server
+dist/
+build/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.log

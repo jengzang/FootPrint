@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>轨迹排行</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+<style>
+:root {
+  --bg: #0b1121;
+  --panel: rgba(15,23,42,0.85);
+  --accent: #3b82f6;
+  --accent2: #f59e0b;
+  --text: #e5e7eb;
+  --muted: #94a3b8;
+  --border: rgba(255,255,255,0.08);
+  --radius: 12px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  padding: 20px;
+}
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 20px; margin-bottom: 24px;
+  background: var(--panel); backdrop-filter: blur(16px); border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+header h1 { font-size: 20px; font-weight: 600; }
+header a {
+  color: var(--accent); text-decoration: none; font-size: 14px;
+  padding: 6px 14px; border: 1px solid var(--border); border-radius: 8px;
+  transition: background .2s;
+}
+header a:hover { background: rgba(59,130,246,0.12); }
+.stats-bar {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px;
+}
+.stat-card {
+  background: var(--panel); backdrop-filter: blur(16px); border-radius: var(--radius);
+  border: 1px solid var(--border); padding: 20px; text-align: center;
+}
+.stat-card .num { font-size: 28px; font-weight: 700; color: var(--accent); }
+.stat-card .label { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+.panel {
+  background: var(--panel); backdrop-filter: blur(16px); border-radius: var(--radius);
+  border: 1px solid var(--border); padding: 20px;
+}
+.panel h2 { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+.period-row { display: flex; gap: 8px; margin-bottom: 16px; }
+.period-btn {
+  padding: 5px 16px; border: 1px solid var(--border); border-radius: 20px;
+  background: transparent; color: var(--muted); font-size: 13px; cursor: pointer;
+  transition: all .2s;
+}
+.period-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.period-btn:hover:not(.active) { color: var(--text); border-color: rgba(255,255,255,0.2); }
+.rank-table { width: 100%; border-collapse: collapse; }
+.rank-table th, .rank-table td { padding: 7px 10px; text-align: left; font-size: 13px; }
+.rank-table th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--border); }
+.rank-table td { border-bottom: 1px solid rgba(255,255,255,0.04); }
+.rank-num { display: inline-block; width: 20px; height: 20px; line-height: 20px; text-align: center;
+  border-radius: 4px; font-size: 11px; color: var(--muted); }
+.rank-num.top3 { background: var(--accent); color: #fff; font-weight: 600; }
+.rank-count { text-align: right; color: var(--accent); font-weight: 500; }
+.chart-wrap { height: 360px; }
+.extreme-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.extreme-card {
+  background: rgba(255,255,255,0.04); border-radius: 10px; padding: 14px; text-align: center;
+}
+.extreme-label { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.extreme-label.n { color: #f87171; } .extreme-label.s { color: #60a5fa; }
+.extreme-label.e { color: #fbbf24; } .extreme-label.w { color: #34d399; }
+.extreme-coords { font-size: 12px; color: var(--muted); }
+.extreme-place { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.loc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.loading { color: var(--muted); text-align: center; padding: 40px; }
+.toggle-header { cursor: pointer; display: flex; align-items: center; gap: 6px; }
+.toggle-arrow { transition: transform .2s; display: inline-block; font-size: 10px; }
+.toggle-arrow.open { transform: rotate(90deg); }
+.toggle-body { display: none; margin-top: 8px; }
+.toggle-body.open { display: block; }
+@media (max-width: 900px) {
+  .grid-2, .loc-grid { grid-template-columns: 1fr; }
+  .stats-bar { grid-template-columns: repeat(2, 1fr); }
+  .extreme-cards { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>轨迹排行榜</h1>
+  <a href="/map.html">← 返回地图</a>
+</header>
+
+<div class="stats-bar" id="statsBar">
+  <div class="stat-card"><div class="num" id="totalTracks">-</div><div class="label">总轨迹点</div></div>
+  <div class="stat-card"><div class="num" id="totalDays">-</div><div class="label">覆盖天数</div></div>
+  <div class="stat-card"><div class="num" id="totalProvinces">-</div><div class="label">覆盖省份</div></div>
+  <div class="stat-card"><div class="num" id="avgDaily">-</div><div class="label">日均点数</div></div>
+</div>
+
+<div class="grid-2">
+  <div class="panel" id="trackRankPanel">
+    <h2>轨迹数排行</h2>
+    <div class="period-row">
+      <button class="period-btn active" data-p="daily">日榜</button>
+      <button class="period-btn" data-p="weekly">周榜</button>
+      <button class="period-btn" data-p="monthly">月榜</button>
+    </div>
+    <div id="trackRankContent" class="loading">加载中...</div>
+  </div>
+  <div class="panel">
+    <h2>逐月轨迹总数</h2>
+    <div class="chart-wrap" id="monthlyChart"></div>
+  </div>
+</div>
+
+<div class="loc-grid">
+  <div class="panel">
+    <h2>省级排行 Top 20</h2>
+    <div id="rankProvince" class="loading">加载中...</div>
+  </div>
+  <div class="panel">
+    <h2>市级排行 Top 20</h2>
+    <div id="rankCity" class="loading">加载中...</div>
+  </div>
+  <div class="panel">
+    <h2>区县级排行 Top 20</h2>
+    <div id="rankCounty" class="loading">加载中...</div>
+  </div>
+  <div class="panel">
+    <h2>乡镇级排行 Top 20</h2>
+    <div id="rankTown" class="loading">加载中...</div>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:20px;">
+  <h2>极值点</h2>
+  <div class="extreme-cards" id="extremeCards">
+    <div class="loading">加载中...</div>
+  </div>
+</div>
+
+<script>
+let statsData = null;
+let currentPeriod = "daily";
+
+function getExcludeParam() {
+  try {
+    const s = JSON.parse(localStorage.getItem("mydata_settings") || "{}");
+    const f = s.ignoreFlight, t = s.ignoreTrain;
+    if (f && t) return "all";
+    if (f) return "flight";
+    if (t) return "train";
+  } catch(e) {}
+  return "none";
+}
+function getReplaceFlight() {
+  try { return JSON.parse(localStorage.getItem("mydata_settings") || "{}").replaceFlight || false; } catch(e) { return false; }
+}
+function buildStatsURL(metric, minDayDur) {
+  const p = new URLSearchParams({ exclude: getExcludeParam() });
+  if (metric) p.set("metric", metric);
+  if (minDayDur) p.set("min_day_dur", minDayDur);
+  if (getReplaceFlight()) p.set("replace_flight", "true");
+  return "/api/stats?" + p.toString();
+}
+
+async function fetchStats() {
+  const resp = await fetch(buildStatsURL());
+  statsData = await resp.json();
+  renderAll();
+}
+
+function renderAll() {
+  renderStatsBar();
+  renderTrackRank();
+  renderMonthlyChart();
+  renderLocations();
+  renderExtremes();
+}
+
+function renderStatsBar() {
+  const r = statsData.rankings;
+  const monthly = statsData.monthly || [];
+  const locs = r.locations || {};
+
+  document.getElementById("totalTracks").textContent = (r.all_total || 0).toLocaleString();
+
+  const days = new Set(monthly.map(m => m.month)).size * 30; // rough
+  document.getElementById("totalDays").textContent = monthly.length + " 月";
+
+  const provinces = new Set((locs.province || []).map(l => l.name)).size;
+  document.getElementById("totalProvinces").textContent = provinces || "-";
+
+  const avg = monthly.length > 0 ? Math.round((r.all_total || 0) / (monthly.length * 30)) : 0;
+  document.getElementById("avgDaily").textContent = avg.toLocaleString();
+}
+
+function renderTrackRank() {
+  const r = statsData.rankings;
+  const list = r[currentPeriod] || [];
+
+  let html = `<table class="rank-table">
+    <thead><tr><th>#</th><th>${currentPeriod === "daily" ? "日期" : currentPeriod === "weekly" ? "周" : "月"}</th><th>轨迹数</th></tr></thead><tbody>`;
+  list.forEach((item, i) => {
+    html += `<tr>
+      <td><span class="rank-num${i<3?' top3':''}">${i+1}</span></td>
+      <td>${item.key}</td>
+      <td class="rank-count">${item.count.toLocaleString()}</td>
+    </tr>`;
+  });
+  html += "</tbody></table>";
+  document.getElementById("trackRankContent").innerHTML = html;
+}
+
+function renderMonthlyChart() {
+  const monthly = statsData.monthly || [];
+  const chart = echarts.init(document.getElementById("monthlyChart"), null, {
+    backgroundColor: "transparent",
+  });
+  chart.setOption({
+    grid: { top: 10, right: 10, bottom: 50, left: 55 },
+    xAxis: {
+      type: "category", data: monthly.map(m => m.month),
+      axisLabel: { color: "#94a3b8", fontSize: 11, rotate: 45 },
+      axisLine: { lineStyle: { color: "rgba(255,255,255,0.1)" } },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: { color: "#94a3b8", fontSize: 11, formatter: v => v >= 10000 ? `${(v/10000).toFixed(0)}万` : v },
+      splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+    },
+    series: [{
+      type: "bar", data: monthly.map(m => m.total),
+      itemStyle: { color: new echarts.graphic.LinearGradient(0,0,0,1,[
+        {offset:0,color:"#60a5fa"},{offset:1,color:"#3b82f6"}
+      ]), borderRadius: [4,4,0,0] },
+      emphasis: { itemStyle: { color: "#93c5fd" } },
+    }],
+    tooltip: {
+      trigger: "axis", backgroundColor: "rgba(15,23,42,0.94)", borderColor: "rgba(255,255,255,0.1)",
+      textStyle: { color: "#e5e7eb", fontSize: 12 },
+      formatter: p => `${p[0].axisValue}<br/>轨迹: <b>${p[0].value.toLocaleString()}</b>`,
+    },
+  });
+  window.addEventListener("resize", () => chart.resize());
+}
+
+function renderLocations() {
+  const locs = statsData.rankings.locations || {};
+  ["province","city","county","town"].forEach(key => {
+    const list = locs[key] || [];
+    const el = document.getElementById("rank" + key.charAt(0).toUpperCase() + key.slice(1));
+    let html = `<table class="rank-table">
+      <thead><tr><th>#</th><th>名称</th><th>点数</th></tr></thead><tbody>`;
+    list.slice(0, 20).forEach((item, i) => {
+      html += `<tr>
+        <td><span class="rank-num${i<3?' top3':''}">${i+1}</span></td>
+        <td>${item.name}</td>
+        <td class="rank-count">${item.count.toLocaleString()}</td>
+      </tr>`;
+    });
+    html += "</tbody></table>";
+    el.innerHTML = html;
+  });
+}
+
+function renderExtremes() {
+  const ext = statsData.extremes || {};
+  const cards = [
+    { key: "northernmost", label: "最北", cls: "n" },
+    { key: "southernmost", label: "最南", cls: "s" },
+    { key: "easternmost", label: "最东", cls: "e" },
+    { key: "westernmost", label: "最西", cls: "w" },
+  ];
+
+  let html = "";
+  cards.forEach(c => {
+    const e = ext[c.key] || {};
+    const place = [e.province, e.city, e.county, e.town].filter(Boolean).join(" ");
+    html += `<div class="extreme-card">
+      <div class="extreme-label ${c.cls}">${c.label}</div>
+      <div class="extreme-coords">${(e.lat||0).toFixed(4)}, ${(e.lng||0).toFixed(4)}</div>
+      <div class="extreme-place">${place || "-"}</div>
+    </div>`;
+  });
+  document.getElementById("extremeCards").innerHTML = html;
+}
+
+// period buttons
+document.getElementById("trackRankPanel").addEventListener("click", e => {
+  if (e.target.classList.contains("period-btn")) {
+    document.querySelectorAll(".period-btn").forEach(b => b.classList.remove("active"));
+    e.target.classList.add("active");
+    currentPeriod = e.target.dataset.p;
+    renderTrackRank();
+  }
+});
+
+fetchStats();
+</script>
+</body>
+</html>
