@@ -12,6 +12,27 @@ This public edition keeps only:
 
 It intentionally does not depend on `Appletotal.xlsx`, Rond exports, or private township boundary files. Township-level lookup is not included; `town` remains empty.
 
+## Requirements
+
+Python side:
+
+- Python 3.10 or newer
+- `openpyxl`, for reading the optional train workbook
+- `shapely`, for province/city/county boundary lookup from `ok_geo.csv`
+
+Install Python dependencies with:
+
+```bash
+pip install -r requirements.txt
+```
+
+Go/frontend side:
+
+- Go 1.26 or newer, matching `preview/go.mod`
+- A working C toolchain because `github.com/mattn/go-sqlite3` uses CGO
+- On macOS, install Xcode Command Line Tools if `go run` cannot compile SQLite
+- On Linux, install your distribution's build tools if CGO compilation fails
+
 ## Quick Start
 
 ```bash
