@@ -16,6 +16,7 @@ data/update/backUpData*.csv
 data/raw/train/train.xlsx
 data/raw/flight/Variflight_*.csv
 data/raw/flight/flight_routes.csv
+data/geo/ok_geo.csv
 
 # Build outputs
 mydata-server

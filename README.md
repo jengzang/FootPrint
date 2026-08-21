@@ -5,11 +5,12 @@ MyData Release is a lightweight personal location-data viewer. It imports phone 
 This public edition keeps only:
 
 - `tracks`: core GPS trajectory import from `backUpData*.csv`.
+- `track_location`: province/city/county lookup from public three-level AreaCity boundary data.
 - `train`: optional user-filled train trips, used by the frontend setting "ignore train tracks".
 - `flight`: optional Variflight / Flight Manager CSV tracks, used by "ignore flight tracks" and "replace flight tracks".
 - `preview`: the web map, rankings, filters, heatmap, block view, and export UI.
 
-It intentionally does not depend on `Appletotal.xlsx`, Rond exports, or private township boundary files.
+It intentionally does not depend on `Appletotal.xlsx`, Rond exports, or private township boundary files. Township-level lookup is not included; `town` remains empty.
 
 ## Quick Start
 
@@ -19,6 +20,9 @@ python3 -m venv .venv
 pip install -r requirements.txt
 
 python -m src.db
+
+# Optional but recommended for province/city/county rankings:
+# download ok_geo.csv.7z, extract ok_geo.csv, and put it at data/geo/ok_geo.csv
 python -m src.process_tracks
 python -m src.process_train
 python -m src.process_flight
@@ -60,6 +64,33 @@ Recommended optional columns:
 | `altitude` | `0` | Altitude |
 
 See `examples/tracks/backUpData-example.csv`.
+
+After importing new track points, the importer automatically tries to resolve their province/city/county into `track_location`, matching the original MyData pipeline. If `data/geo/ok_geo.csv` is missing, the track import still succeeds and county lookup is skipped.
+
+## Administrative Boundaries
+
+This release uses the public three-level AreaCity boundary file:
+
+- Project: [xiangyuecn/AreaCity-JsSpider-StatsGov](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov)
+- Latest releases: [AreaCity GitHub Releases](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases)
+- Current README-listed file: [ok_geo.csv.7z](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases/download/2025.251231.260403/ok_geo.csv.7z)
+
+Download `ok_geo.csv.7z`, extract it, and place the extracted CSV here:
+
+```text
+data/geo/ok_geo.csv
+```
+
+The release importer reads only `deep=2` county/district polygons from `ok_geo.csv`. It writes:
+
+```text
+track_location.province
+track_location.city
+track_location.county
+track_location.town = NULL
+```
+
+AreaCity's `ok_geo.csv` uses Amap/GCJ-02 coordinates. For best county matching, your track coordinates should be in the same coordinate system. If your source exports WGS-84 GPS coordinates, boundary-edge points may be offset unless you convert one side.
 
 ## Train Data
 
@@ -172,7 +203,7 @@ That gives non-developer users a direct download while keeping the repo source-f
 ## Notes
 
 - Location data is sensitive. Do not publish your `MyData.db` or raw CSV/XLSX files.
-- This release edition does not resolve GPS points to province/city/county/town boundaries. The frontend still works, but administrative-area rankings will be empty unless you add a boundary resolver later.
+- This release resolves only province/city/county boundaries. Township-level rankings remain empty unless you add your own township boundary resolver later.
 - Flight and train filtering only works after importing the corresponding optional data.
 
 ## Test

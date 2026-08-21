@@ -83,9 +83,9 @@ function renderAll() {
   const dayPairs = r.day_pairs || {};
   const durTotals = r.duration_totals || {};
 
-  const levelLabels = { province: "省级", city: "市级", county: "区县级", town: "乡镇级" };
-  const levelOrder = ["province", "city", "county", "town"];
-  const shortLevelLabels = { province: "省", city: "市", county: "县", town: "镇" };
+  const levelLabels = { province: "省级", city: "市级", county: "区县级" };
+  const levelOrder = ["province", "city", "county"];
+  const shortLevelLabels = { province: "省", city: "市", county: "县" };
 
   let statsCards = "";
   if (metric === "days") {
@@ -202,7 +202,7 @@ function renderAll() {
   }
 
   // ---------- location ranks ----------
-  const locLabels = { province: "省级", city: "市级", county: "区县级", town: "乡镇级" };
+  const locLabels = { province: "省级", city: "市级", county: "区县级" };
   html += `<div class="r-grid-2">`;
   for (const [key, label] of Object.entries(locLabels)) {
     html += renderLocTable(`${label}排行 Top 50`, locs[key] || []);
@@ -306,11 +306,10 @@ function renderGeo() {
   let html = "";
 
   // ---------- stats bar: 4 coverage cards ----------
-  html += `<div class="stats-bar stats-bar-4">`;
+  html += `<div class="stats-bar">`;
   html += `<div class="stat-card"><div class="num">${(cov.province||"-").toLocaleString()}</div><div class="label">覆盖省份</div></div>`;
   html += `<div class="stat-card"><div class="num">${(cov.city||"-").toLocaleString()}</div><div class="label">覆盖城市</div></div>`;
   html += `<div class="stat-card"><div class="num">${(cov.county||"-").toLocaleString()}</div><div class="label">覆盖区县</div></div>`;
-  html += `<div class="stat-card"><div class="num">${(cov.town||"-").toLocaleString()}</div><div class="label">覆盖乡镇</div></div>`;
   html += `</div>`;
 
   // ---------- extreme points: directional + altitude ----------
@@ -325,7 +324,7 @@ function renderGeo() {
 
   dirCards.forEach(c => {
     const e = ext[c.key] || {};
-    const place = [e.province, e.city, e.county, e.town].filter(Boolean).join(" · ");
+    const place = [e.province, e.city, e.county].filter(Boolean).join(" · ");
     const t = fmtTime(e.time_visually);
     extHtml += `<div class="extreme-card">
       <div class="extreme-label ${c.cls}">${c.label}</div>
@@ -338,7 +337,7 @@ function renderGeo() {
     const a = alt[k] || {};
     const label = k === "highest" ? "最高" : "最低";
     const cls = k === "highest" ? "hi" : "lo";
-    const place = [a.province, a.city, a.county, a.town].filter(Boolean).join(" · ");
+    const place = [a.province, a.city, a.county].filter(Boolean).join(" · ");
     const t = fmtTime(a.time_visually);
     extHtml += `<div class="extreme-card ${cls}">
       <div class="extreme-label ${cls}">${label}</div>
@@ -379,7 +378,7 @@ function renderGeo() {
   pointDirs.forEach(pd => {
     const r = monthPoints.find(x => x.dir === pd.key);
     if (r) {
-      const place = [r.province, r.city, r.county, r.town].filter(Boolean).join(" · ");
+      const place = [r.province, r.city, r.county].filter(Boolean).join(" · ");
       const altText = r.altitude != null ? `<br><span style="color:var(--muted);font-size:11px;">${r.altitude.toFixed(0)} m</span>` : "";
       const t = r.time_visually ? r.time_visually.replace(/\.\d+$/, "").slice(0, 16) : "";
       html += `<div class="extreme-card ${pd.cls}">
@@ -591,8 +590,8 @@ function renderBandDetailPanel() {
      <div class="stat-card"><div class="num">${fmtDur(d.duration)}</div><div class="label">停留时长</div></div>`;
 
   // Level tabs
-  const levels = ["province", "city", "county", "town"];
-  const labels = ["省", "市", "县", "镇"];
+  const levels = ["province", "city", "county"];
+  const labels = ["省", "市", "县"];
   document.getElementById("bandDetailTabs").innerHTML = levels.map((lv, i) =>
     `<button class="period-btn ${_bandDetailLevel === lv ? "active" : ""}" data-blv="${lv}">${labels[i]}</button>`
   ).join("");
@@ -751,8 +750,8 @@ function hideBandDetail() {
 
 function renderMonthlyLocation(months) {
   const monthOpts = months.map(m => `<option value="${m.month}" ${m.month===mlMonth?'selected':''}>${m.month}</option>`).join("");
-  const levels = ["province","city","county","town"];
-  const levelLabels = ["省","市","县","镇"];
+  const levels = ["province","city","county"];
+  const levelLabels = ["省","市","县"];
 
   let levelBtns = "";
   levels.forEach((lv, i) => {

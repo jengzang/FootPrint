@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .config import DB_PATH, UPDATE_DIR
 from .db import get_conn, init_db
+from .process_track_location import compute_location_for_new_tracks
 
 EARTH_RADIUS = 6371000
 CST = timezone(timedelta(hours=8))
@@ -50,7 +51,8 @@ def scan_csv_files(update_dir: Path | str = UPDATE_DIR):
 
     files = []
     for fname in os.listdir(update_dir):
-        if not fname.startswith("backUpData") or not fname.endswith(".csv"):
+        lower_name = fname.lower()
+        if not lower_name.startswith("backupdata") or not lower_name.endswith(".csv"):
             continue
         fpath = update_dir / fname
         timestamps = []
@@ -69,7 +71,11 @@ def scan_csv_files(update_dir: Path | str = UPDATE_DIR):
     return files
 
 
-def import_updates(db_path: Path | str = DB_PATH, update_dir: Path | str = UPDATE_DIR) -> int:
+def import_updates(
+    db_path: Path | str = DB_PATH,
+    update_dir: Path | str = UPDATE_DIR,
+    geo_path=None,
+) -> int:
     init_db(db_path)
     csv_files = scan_csv_files(update_dir)
     if not csv_files:
@@ -145,6 +151,10 @@ def import_updates(db_path: Path | str = DB_PATH, update_dir: Path | str = UPDAT
         )
 
     conn.close()
+    if geo_path:
+        compute_location_for_new_tracks(db_path=db_path, geo_path=geo_path)
+    else:
+        compute_location_for_new_tracks(db_path=db_path)
     print(f"Done. {total_imported} new track rows imported.")
     return total_imported
 

@@ -567,7 +567,7 @@ function buildBlockGrid(rows) {
       cell = {
         count: 0, duration: 0, days: new Set(), dayDurs: {},
         lngIdx: li, latIdx: lai,
-        provMap: new Map(), cityMap: new Map(), cntyMap: new Map(), townMap: new Map(),
+        provMap: new Map(), cityMap: new Map(), cntyMap: new Map(),
       };
       col.set(lai, cell);
     }
@@ -584,7 +584,6 @@ function buildBlockGrid(rows) {
     incLoc(cell.provMap, r[R.PROV]);
     incLoc(cell.cityMap, r[R.CITY]);
     incLoc(cell.cntyMap, r[R.CNTY]);
-    incLoc(cell.townMap, r[R.TOWN]);
   }
 
   // second pass: duration (consecutive same-cell pairs),
@@ -592,7 +591,7 @@ function buildBlockGrid(rows) {
   let pli = null, plai = null, pdt = null, plat = null, plng = null;
   const addLocDur = (cell, r, dt, ds) => {
     for (const [getLoc, map] of [[r => r[R.PROV], cell.provMap], [r => r[R.CITY], cell.cityMap],
-      [r => r[R.CNTY], cell.cntyMap], [r => r[R.TOWN], cell.townMap]]) {
+      [r => r[R.CNTY], cell.cntyMap]]) {
       const loc = getLoc(r);
       if (!loc) continue;
       const v = map.get(loc);
@@ -629,7 +628,7 @@ function buildBlockGrid(rows) {
     for (const col of grid.values()) {
       for (const cell of col.values()) {
         filterDays(cell);
-        for (const m of [cell.provMap, cell.cityMap, cell.cntyMap, cell.townMap]) {
+        for (const m of [cell.provMap, cell.cityMap, cell.cntyMap]) {
           for (const v of m.values()) filterDays(v);
         }
       }
@@ -1612,7 +1611,6 @@ function showBlockPopup(vc, clientX, clientY) {
       { name: "省份", data: topN(cell.provMap, 10, popupMetric) },
       { name: "城市", data: topN(cell.cityMap, 10, popupMetric) },
       { name: "区县", data: topN(cell.cntyMap, 10, popupMetric) },
-      { name: "乡镇", data: topN(cell.townMap, 10, popupMetric) },
     ];
     const allVals = cats.flatMap(c => c.data.map(d => d[1]));
     const gMax = Math.max(1, ...allVals);
