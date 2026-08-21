@@ -1,70 +1,57 @@
-# MyData Release
+# 一生足迹展示台
 
-MyData Release 是一个轻量级的个人位置数据查看器。它把手机 GPS 备份 CSV 文件导入 SQLite，可选地导入火车和航班记录用于过滤，并通过 Go API 服务器提供一个交互式的 MapLibre/ECharts 前端。
+把手机里「一生足迹」App 记录的足迹点，做一份属于自己的多维度备份与展示。
 
-本公开版本只保留：
+App 每天在后台记录你的位置，时间久了就是一条条「人生的足迹」。这个项目把这些足迹点导入本地数据库，生成你自己的地图、排行、热力图，还能按时间段筛选、导出，让走过的路变得可看、可查、可回味。
 
-- `tracks`：从 `backUpData*.csv` 导入的核心 GPS 轨迹。
-- `track_location`：基于公开的三级 AreaCity 行政区划数据的省/市/区县查询。
-- `train`：可选的、用户自行填写的火车行程，用于前端设置中的“忽略火车轨迹”。
-- `flight`：可选的 Variflight / 航班管家 CSV 轨迹，用于“忽略航班轨迹”和“替换航班轨迹”。
-- `preview`：网页地图、排行榜、过滤器、热力图、区块视图和导出界面。
+## 能做什么
 
-它有意不依赖 `Appletotal.xlsx`、Rond 导出数据或私有的乡镇边界文件。公开的统计和排行榜仅限省/市/区县三级。
+- **轨迹地图**：把全部足迹画在地图上，缩放、拖动、点击查看
+- **排行榜**：按省 / 市 / 区县统计停留时长和到访次数
+- **热力图**：一眼看出常去的地方
+- **区块视图**：按区域块汇总足迹
+- **出行过滤**：导入火车、航班记录后，可以过滤掉坐车、坐飞机时的轨迹
+- **导出**：把筛选结果导出保存
 
-## 环境要求
-
-Python 侧：
+## 环境准备
 
 - Python 3.10 或更高版本
-- `openpyxl`，用于读取可选的火车工作簿
-- `shapely`，用于基于 `ok_geo.csv` 的省/市/区县边界查询
-
-安装 Python 依赖：
-
-```bash
-pip install -r requirements.txt
-```
-
-Go / 前端侧：
-
-- Go 1.26 或更高版本，与 `preview/go.mod` 一致
-- 一个可用的 C 工具链，因为 `github.com/mattn/go-sqlite3` 使用 CGO
-- 在 macOS 上，如果 `go run` 无法编译 SQLite，请安装 Xcode 命令行工具
-- 在 Linux 上，如果 CGO 编译失败，请安装对应发行版的构建工具
+- Go 1.26 或更高版本（编译 SQLite 需要 C 工具链；macOS 装 Xcode 命令行工具即可）
 
 ## 快速开始
 
 ```bash
+# 1. 安装 Python 依赖
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
 
+# 2. 建库
 python -m src.db
 
-# 可选但推荐（用于省/市/区县排行）：
-# 下载 ok_geo.csv.7z，解压出 ok_geo.csv，放到 data/geo/ok_geo.csv
+# 3. 准备足迹数据（见下方「数据准备」），然后导入
 python -m src.process_tracks
-python -m src.process_train
-python -m src.process_flight
+python -m src.process_train     # 可选：火车
+python -m src.process_flight    # 可选：航班
 
+# 4. 启动服务器
 cd preview
 go run .
 ```
 
-如果浏览器没有自动打开，请手动访问 `http://localhost:8000`。
+启动后会自动打开浏览器；如果没有，访问 `http://localhost:8000`。
 
-## 轨迹数据
+## 数据准备
 
-把手机备份文件放在：
+### 足迹数据（必需）
+
+从「一生足迹」App 导出备份文件，放到：
 
 ```text
 data/update/backUpData*.csv
 ```
 
-导入器只读取文件名以 `backUpData` 开头、以 `.csv` 结尾的文件。
-
-必需列：
+导入器只读取文件名以 `backUpData` 开头、以 `.csv` 结尾的文件。每个文件至少要有三列：
 
 | 列名 | 含义 |
 | --- | --- |
@@ -72,62 +59,44 @@ data/update/backUpData*.csv
 | `longitude` | 经度 |
 | `latitude` | 纬度 |
 
-推荐的可选列：
+App 导出的备份通常还会带这些列，有就一起导入，没有也没关系：
 
 | 列名 | 默认值 | 含义 |
 | --- | ---: | --- |
-| `stepType` | `0` | `stepType=1` 的行会被跳过 |
+| `stepType` | `0` | 为 `1` 的记录会被跳过 |
 | `heading` | `0` | 方向（度） |
-| `accuracy` | `0` | GPS 精度 |
+| `accuracy` | `0` | 定位精度 |
 | `speed` | `0` | 速度 |
-| `distance` | `0` | App 提供的累计或分段距离 |
-| `isBackForeground` | `0` | App 前台/后台标记 |
+| `distance` | `0` | 距离 |
+| `isBackForeground` | `0` | 前台/后台标记 |
 | `altitude` | `0` | 海拔 |
 
-参见 `examples/tracks/backUpData-example.csv`。
+可以参考 `examples/tracks/backUpData-example.csv` 的格式。
 
-导入新的轨迹点后，导入器会自动尝试把它们解析到 `track_location` 的省/市/区县，与原 MyData 流程一致。如果缺少 `data/geo/ok_geo.csv`，轨迹导入仍然会成功，只是跳过区县查询。
+### 行政区划（可选，用于排行）
 
-## 行政区划边界
+排行榜需要识别每条足迹属于哪个省、市、区县，用公开的三级行政区划数据即可：
 
-本版本使用公开的三级 AreaCity 边界文件：
-
-- 项目：[xiangyuecn/AreaCity-JsSpider-StatsGov](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov)
-- 最新发布：[AreaCity GitHub Releases](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases)
-- 当前 README 中列出的文件：[ok_geo.csv.7z](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases/download/2025.251231.260403/ok_geo.csv.7z)
-
-下载 `ok_geo.csv.7z`，解压，然后把解压出的 CSV 放到这里：
+1. 到 [AreaCity](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases) 下载 `ok_geo.csv.7z`，例如 [ok_geo.csv.7z](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases/download/2025.251231.260403/ok_geo.csv.7z)
+2. 解压出 `ok_geo.csv`，放到：
 
 ```text
 data/geo/ok_geo.csv
 ```
 
-本版本的导入器只读取 `ok_geo.csv` 中 `deep=2` 的区县/县级多边形。它写入：
+不装的话也能正常导入和看地图，只是没有省市区排行。导入器只用 `ok_geo.csv` 里 `deep=2` 的区县/县级边界。
+
+> 提示：`ok_geo.csv` 用的是高德（GCJ-02）坐标系，你的轨迹坐标也应该是同一坐标系，否则边界附近的点可能对不上。
+
+### 火车（可选）
+
+把示例文件复制一份并按格式填写：
 
 ```text
-track_location.province
-track_location.city
-track_location.county
-track_location.town = NULL
+data/raw/train/train.example.xlsx  →  data/raw/train/train.xlsx
 ```
 
-AreaCity 的 `ok_geo.csv` 使用高德 / GCJ-02 坐标系。为了获得最佳的区县匹配效果，你的轨迹坐标应该处于同一坐标系。如果你的数据源导出的是 WGS-84 GPS 坐标，除非你转换其中一侧，否则边界边缘的点可能会发生偏移。
-
-## 火车数据
-
-火车数据是可选的。如果你想让前端的“忽略火车轨迹”设置生效，请把：
-
-```text
-data/raw/train/train.example.xlsx
-```
-
-复制为：
-
-```text
-data/raw/train/train.xlsx
-```
-
-必需列：
+用于过滤坐车时的轨迹，至少要有这三列：
 
 | 列名 | 格式 | 用途 |
 | --- | --- | --- |
@@ -135,27 +104,11 @@ data/raw/train/train.xlsx
 | `出发时间` | `HH:MM` | 火车过滤 |
 | `到站时间` | `HH:MM` | 火车过滤 |
 
-可选展示列：
+可选展示列：`出发地`、`目的地`、`车次`、`备注`。
 
-| 列名 | 含义 |
-| --- | --- |
-| `出发地` | 出发城市 |
-| `目的地` | 到达城市 |
-| `车次` | 车次号 |
-| `备注` | 备注 |
+### 航班（可选）
 
-火车过滤只需要 `日期`、`出发时间` 和 `到站时间`。
-
-## 航班数据
-
-航班数据是可选的。本项目支持 Variflight / 航班管家风格的航班轨迹数据导出的 CSV 文件。
-
-官方入口：
-
-- [Variflight](https://www.variflight.com/cn/home)
-- [Variflight 航班地图](https://map.variflight.com/)
-
-把文件放到：
+支持 Variflight / 航班管家导出的航班轨迹 CSV，把文件放到：
 
 ```text
 data/raw/flight/
@@ -167,13 +120,7 @@ data/raw/flight/
 Variflight_<航班号>_<YYYYMMDD>.csv
 ```
 
-示例：
-
-```text
-Variflight_CA1615_20250104.csv
-```
-
-必需列：
+例如 `Variflight_CA1615_20250104.csv`。至少要有这几列：
 
 | 列名 | 含义 |
 | --- | --- |
@@ -183,27 +130,18 @@ Variflight_CA1615_20250104.csv
 | `Height` | 海拔 |
 | `Anum` | 飞机注册号 |
 
-`flight_routes.csv` 是可选的，用于丰富展示元数据。参见 `examples/flight/flight_routes.csv`。
+另外可以放一个 `flight_routes.csv` 用来补充航班展示信息，格式见 `examples/flight/flight_routes.csv`：
 
 ```csv
 flight_number,airline,departure_city,arrival_city,sched_dep_time,sched_arr_time
 CA1615,Air China,Beijing,Guangzhou,08:00,11:20
 ```
 
-本仓库不包含 Variflight 爬虫。用户需自行以合法方式获取自己的航班轨迹 CSV 文件，且 Variflight 可能随时变更导出格式。
+> 本项目不提供航班数据爬虫，需要你自己合法获取轨迹文件。
 
-## 前端与 Go 服务器
+这两类数据都是锦上添花，不导入也不影响核心功能。
 
-前端位于 `preview/`。Go 服务器读取 `MyData.db`，提供 API 接口，并托管静态前端。
-
-对于安装了 Go 的用户：
-
-```bash
-cd preview
-go run .
-```
-
-常用的服务器参数：
+## 启动参数
 
 ```bash
 cd preview
@@ -212,11 +150,11 @@ go run . --addr :8080 --db ../MyData.db --no-open
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
-| `--addr` | `:8000` | HTTP 监听地址 |
-| `--db` | 在 `preview/` 内运行时为 `../MyData.db` | SQLite 数据库路径 |
+| `--addr` | `:8000` | 监听地址 |
+| `--db` | `../MyData.db` | 数据库路径 |
 | `--no-open` | 关闭 | 启动后不自动打开浏览器 |
 
-构建一个可复用的本地二进制：
+想要一个独立的可执行文件：
 
 ```bash
 cd preview
@@ -225,37 +163,12 @@ cd ..
 ./mydata-server --addr :8000 --db MyData.db
 ```
 
-你也可以使用 Makefile：
+## 常见问题
 
-```bash
-make test
-make build
-./mydata-server --no-open
-```
+- **提示 `Database not found` 或 `Database is not initialized`**：先运行 `python -m src.db` 并导入足迹，再启动服务器。
+- **排行是空的**：确认 `data/geo/ok_geo.csv` 已就位，并重新导入足迹。
+- **火车/航班过滤没效果**：先导入对应的火车、航班数据。
 
-对于公开分发，不要把预编译的二进制提交到仓库里。一个单独的二进制只适用于一种操作系统/CPU 组合。建议通过 GitHub Releases 发布二进制，例如：
+## 隐私提醒
 
-- `mydata-server-darwin-arm64`
-- `mydata-server-darwin-amd64`
-- `mydata-server-linux-amd64`
-- `mydata-server-windows-amd64.exe`
-
-本仓库包含 `.github/workflows/release.yml`。推送一个诸如 `v0.1.0` 的 tag，即可在 Linux、macOS 和 Windows 运行器上构建原生 CGO 二进制并上传到 GitHub Release。
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-## 注意事项
-
-- 位置数据属于敏感信息。请勿公开你的 `MyData.db` 或原始 CSV/XLSX 文件。
-- 本版本只解析和展示省/市/区县三级边界。SQLite 的 schema 保留 `town` 列只是为了与原项目兼容；本版本的统计不会计算乡镇排行。
-- 只有导入了对应的可选数据后，火车和航班过滤才会生效。
-- 如果服务器提示 `Database not found` 或 `Database is not initialized`，请先运行 `python -m src.db` 并导入轨迹，再启动前端。
-
-## 测试
-
-```bash
-make test
-```
+位置数据属于敏感信息，请勿公开你的 `MyData.db` 或原始 CSV/XLSX 文件。
